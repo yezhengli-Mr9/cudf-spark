@@ -54,7 +54,7 @@ jobs:
         run: |
           SUITES=com.nvidia.spark.rapids.ShuffleCleanupEndpointSuite,com.nvidia.spark.rapids.ShuffleCleanupManagerSuite,com.nvidia.spark.rapids.MultithreadedShuffleBufferCatalogSuite
           if [ "${{ matrix.mutation }}" = none ]; then SUITES=$SUITES,org.apache.spark.sql.rapids.ShuffleCleanupEventCostProbe; fi
-          mvn -B -ntp package -pl tests -am -Dbuildver=353 \
+          mvn -B -ntp package -pl tests -am -P 'individual,pre-merge' -Dbuildver=352 \
             -Dmaven.scalastyle.skip=true -Drat.skip=true -Dmaven.javadoc.skip=true \
             -DwildcardSuites=$SUITES 2>&1 | tee mvn.log
           exit ${PIPESTATUS[0]}
