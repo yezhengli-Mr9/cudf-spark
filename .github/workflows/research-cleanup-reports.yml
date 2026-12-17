@@ -22,8 +22,14 @@ jobs:
           path: ~/.m2/repository
           key: m2-cleanup-${{ hashFiles('**/pom.xml') }}
           restore-keys: m2-cleanup-
+      - name: Maven 3.9.15 (matches upstream CI)
+        run: |
+          curl -fsSL https://archive.apache.org/dist/maven/maven-3/3.9.15/binaries/apache-maven-3.9.15-bin.tar.gz | tar xz -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/apache-maven-3.9.15/bin" >> "$GITHUB_PATH"
       - name: Maven settings
-        run: mkdir -p ~/.m2 && cp .github/actions/maven-cache/settings.xml ~/.m2/settings.xml
+        run: |
+          mkdir -p ~/.m2 && cp .github/actions/maven-cache/settings.xml ~/.m2/settings.xml
+          mvn --version
       - name: Apply mutation
         env:
           MUTATION: ${{ matrix.mutation }}
