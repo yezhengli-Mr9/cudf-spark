@@ -1,0 +1,80 @@
+name: research-cleanup-reports
+on:
+  push:
+    branches: [research/cleanup-report-tests]
+  workflow_dispatch:
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        mutation: [none, shutdown-filter, plain-zero]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository
+          key: m2-cleanup-${{ hashFiles('**/pom.xml') }}
+          restore-keys: m2-cleanup-
+      - name: Maven settings
+        run: mkdir -p ~/.m2 && cp .github/actions/maven-cache/settings.xml ~/.m2/settings.xml
+      - name: Apply mutation
+        env:
+          MUTATION: ${{ matrix.mutation }}
+        run: |
+          python3 - <<'PY'
+          import os, pathlib
+          m = os.environ['MUTATION']
+          p = pathlib.Path('sql-plugin/src/main/scala/com/nvidia/spark/rapids/ShuffleCleanupEndpoint.scala')
+          s = p.read_text()
+          if m == 'shutdown-filter':
+              anchor = '    // Report final stats to driver (best effort)\n'
+              assert s.count(anchor) == 1, 'shutdown anchor not found'
+              s = s.replace(anchor, anchor +
+                  '    val nonZero = statsBuffer.filter(x => x.bytesFromMemory > 0 || x.bytesFromDisk > 0)\n'
+                  '    statsBuffer.clear()\n'
+                  '    statsBuffer ++= nonZero\n')
+          elif m == 'plain-zero':
+              site = 'statsBuffer += ShuffleCleanupStats.acknowledgment(shuffleId)'
+              assert s.count(site) == 2, 'acknowledgment sites changed'
+              s = s.replace(site, 'statsBuffer += ShuffleCleanupStats(shuffleId, 0L, 0L)', 1)
+          p.write_text(s)
+          PY
+          git diff --stat
+          git diff
+      - name: Targeted suites
+        id: mvn
+        continue-on-error: true
+        run: |
+          SUITES=com.nvidia.spark.rapids.ShuffleCleanupEndpointSuite,com.nvidia.spark.rapids.ShuffleCleanupManagerSuite,com.nvidia.spark.rapids.MultithreadedShuffleBufferCatalogSuite
+          if [ "${{ matrix.mutation }}" = none ]; then SUITES=$SUITES,org.apache.spark.sql.rapids.ShuffleCleanupEventCostProbe; fi
+          mvn -B -ntp package -pl tests -am -Dbuildver=353 \
+            -Dmaven.scalastyle.skip=true -Drat.skip=true -Dmaven.javadoc.skip=true \
+            -DwildcardSuites=$SUITES 2>&1 | tee mvn.log
+          exit ${PIPESTATUS[0]}
+      - name: Summarize
+        if: always()
+        run: |
+          grep -E 'PROBE|\*\*\* FAILED|Tests: succeeded|All tests passed|Run completed|BUILD (SUCCESS|FAILURE)|\[ERROR\].*\.scala' mvn.log | head -80 || true
+      - name: Expected outcome
+        run: |
+          if [ "${{ matrix.mutation }}" = none ]; then
+            test "${{ steps.mvn.outcome }}" = success
+          else
+            test "${{ steps.mvn.outcome }}" = failure
+            grep -q 'FAILED \*\*\*' mvn.log
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: reports-${{ matrix.mutation }}
+          path: |
+            mvn.log
+            tests/target/surefire-reports/
+          if-no-files-found: ignore
